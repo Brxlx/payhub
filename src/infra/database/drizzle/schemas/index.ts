@@ -1,7 +1,9 @@
 import * as drizzle from 'drizzle-orm';
 
+import * as consumedMessageSchema from './consumed-message.schema';
 import * as orderSchema from './order.schema';
 import * as orderItemSchema from './order-item.schema';
+import * as outboxEventSchema from './outbox-event.schema';
 
 /**
  * Agregador central de todos os schemas da aplicação
@@ -15,6 +17,8 @@ import * as orderItemSchema from './order-item.schema';
 export const schemas = {
   order: orderSchema,
   orderItem: orderItemSchema,
+  outboxEvent: outboxEventSchema,
+  consumedMessage: consumedMessageSchema,
 } as const;
 
 /**
@@ -43,6 +47,8 @@ export const buildDrizzleSchema = (): DatabaseSchema => {
   return {
     order: orderSchema.orders,
     orderItem: orderItemSchema.orderItems,
+    outboxEvent: outboxEventSchema.outboxEvents,
+    consumedMessage: consumedMessageSchema.consumedMessages,
   };
 };
 

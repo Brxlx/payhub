@@ -1,10 +1,10 @@
-import { FakeLogger } from 'test/gateways/fake-logger';
 import { FakeQueue } from 'test/gateways/fake-queue';
 
 import { ID } from '@/core/entities/id';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
+import { DomainEvent } from '@/domain/application/shared/events/domain-event';
 
-import { DomainEvent } from './domain-event';
+import { FakeLogger } from './fake-logger';
 import { publishDomainEvents } from './publish-domain-events';
 
 /**

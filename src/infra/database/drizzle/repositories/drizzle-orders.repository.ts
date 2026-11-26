@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { count, desc, eq, inArray, isNull } from 'drizzle-orm';
 
+import { ORDERS_EXCHANGE } from '@/core/consts/messaging.consts';
 import {
   FindManyOrdersParams,
   FindManyOrdersResult,
@@ -11,22 +12,35 @@ import { Order } from '@/domain/enterprise/entities/order';
 
 import { DrizzleService } from '../drizzle.service';
 import { OrderMapper } from '../mappers/order.mapper';
+import { OutboxEventMapper } from '../mappers/outbox-event.mapper';
 import { orders } from '../schemas/order.schema';
 import { orderItems } from '../schemas/order-item.schema';
+import { outboxEvents } from '../schemas/outbox-event.schema';
+
+const ORDER_AGGREGATE_TYPE = 'Order';
 
 @Injectable()
 export class DrizzleOrdersRepository implements OrdersRepository {
   constructor(private readonly drizzle: DrizzleService) {}
 
   async create(order: Order): Promise<void> {
+    // Captura ANTES de persistir: `DomainEvents.dispatchEventsForAggregate`
+    // (chamado depois, fora da transação) limpa `order.domainEvents` como
+    // efeito colateral.
+    const pendingEvents = [...order.domainEvents];
     const { order: orderRow, items } = OrderMapper.toPersistence(order);
+    const outboxRows = OutboxEventMapper.toPersistence(pendingEvents, ORDER_AGGREGATE_TYPE, ORDERS_EXCHANGE);
 
     await this.drizzle.transaction(async (tx) => {
       await tx.insert(orders).values(orderRow);
       await tx.insert(orderItems).values(items);
 
-      // TODO: inserir na tabela `outbox_events` (ainda não existe) nesta
-      // mesma transação, antes de publicar — ver README seção 8.3.
+      // Transactional Outbox (README seção 8.3): os eventos são gravados
+      // na MESMA transação do agregado. A publicação de fato no broker é
+      // feita depois, fora do caminho da request, por `OutboxDispatcherService`.
+      if (outboxRows.length > 0) {
+        await tx.insert(outboxEvents).values(outboxRows);
+      }
     });
 
     DomainEvents.dispatchEventsForAggregate(order.id);
@@ -93,8 +107,11 @@ export class DrizzleOrdersRepository implements OrdersRepository {
   }
 
   async update(order: Order): Promise<void> {
+    // Mesma lógica de `create`: captura antes do dispatch limpar o array.
+    const pendingEvents = [...order.domainEvents];
     const { order: orderRow, items } = OrderMapper.toPersistence(order);
     const { id, ...orderValues } = orderRow;
+    const outboxRows = OutboxEventMapper.toPersistence(pendingEvents, ORDER_AGGREGATE_TYPE, ORDERS_EXCHANGE);
 
     await this.drizzle.transaction(async (tx) => {
       // Atualiza a order em si
@@ -106,6 +123,11 @@ export class DrizzleOrdersRepository implements OrdersRepository {
       // agora, inserimos os novos itens criando do zero todos eles
       if (items.length > 0) {
         await tx.insert(orderItems).values(items);
+      }
+
+      // Transactional Outbox — ver nota em `create`.
+      if (outboxRows.length > 0) {
+        await tx.insert(outboxEvents).values(outboxRows);
       }
     });
 

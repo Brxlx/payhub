@@ -62,6 +62,14 @@ export abstract class Queue {
    * concreta (nack + dead-letter exchange, no caso do RabbitMQ) — o port
    * não modela contagem de tentativas; um handler que rejeita (`throw`)
    * apenas sinaliza "esta entrega falhou".
+   *
+   * Dois tipos de falha, diferenciados pelo erro lançado pelo handler:
+   * - `QueueMessageRejectedError` (ver `@/domain/application/shared/errors/
+   *   queue-message-rejected.error`): rejeição PERMANENTE — a
+   *   implementação NUNCA deve fazer requeue; a mensagem deve ir para a
+   *   dead-letter queue.
+   * - Qualquer outro erro: falha transiente — a implementação deve fazer
+   *   requeue (redelivery), para que o handler tente de novo.
    */
   abstract consume(queueName: string, handler: QueueMessageHandler): Promise<void>;
 }

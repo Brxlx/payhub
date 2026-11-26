@@ -1,7 +1,9 @@
+import { Nack } from '@golevelup/nestjs-rabbitmq';
 import type { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import type { ConsumeMessage } from 'amqplib';
 
 import { QueueErrorMessagesConsts } from '@/core/consts/queue.consts';
+import { QueueMessageRejectedError } from '@/domain/application/shared/errors/queue-message-rejected.error';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
 
 import { makeQueueMessageFactory } from '../../../test/factories/make-queue-message';
@@ -100,7 +102,7 @@ describe('[RabbitMqQueueGateway]', () => {
 
       expect(createSubscriber).toHaveBeenCalledWith(
         expect.any(Function),
-        { queue: 'notifications.order-placed' },
+        { queue: 'notifications.order-placed', createQueueIfNotExists: false },
         expect.any(String),
       );
     });
@@ -142,6 +144,80 @@ describe('[RabbitMqQueueGateway]', () => {
       await expect(gateway.consume('notifications.order-placed', vi.fn())).rejects.toThrow(
         QueueErrorMessagesConsts.CONSUME_QUEUE_ERROR,
       );
+    });
+
+    it('should ack (return undefined) when the handler resolves successfully', async () => {
+      type SubscriberCallback = (
+        payload: Record<string, unknown>,
+        rawMessage: ConsumeMessage,
+      ) => Promise<Nack | undefined>;
+
+      const { amqpConnection, createSubscriber } = makeAmqpConnectionMock();
+      createSubscriber.mockResolvedValue({ consumerTag: 'tag-1' });
+      const gateway = new RabbitMqQueueGateway(amqpConnection);
+      const handler = vi.fn().mockResolvedValue(undefined);
+
+      await gateway.consume('notifications.order-placed', handler);
+
+      const subscriberCallback = createSubscriber.mock.calls[0][0] as SubscriberCallback;
+      const rawMessage = {
+        fields: { routingKey: 'order.placed' },
+        properties: { messageId: 'message-1' },
+      } as ConsumeMessage;
+
+      const result = await subscriberCallback({}, rawMessage);
+
+      expect(result).toBeUndefined();
+    });
+
+    it('should nack WITHOUT requeue when the handler throws QueueMessageRejectedError (permanent rejection -> DLQ)', async () => {
+      type SubscriberCallback = (
+        payload: Record<string, unknown>,
+        rawMessage: ConsumeMessage,
+      ) => Promise<Nack | undefined>;
+
+      const { amqpConnection, createSubscriber } = makeAmqpConnectionMock();
+      createSubscriber.mockResolvedValue({ consumerTag: 'tag-1' });
+      const gateway = new RabbitMqQueueGateway(amqpConnection);
+      const handler = vi.fn().mockRejectedValue(new QueueMessageRejectedError('max attempts exceeded'));
+
+      await gateway.consume('notifications.order-placed', handler);
+
+      const subscriberCallback = createSubscriber.mock.calls[0][0] as SubscriberCallback;
+      const rawMessage = {
+        fields: { routingKey: 'order.placed' },
+        properties: { messageId: 'message-1' },
+      } as ConsumeMessage;
+
+      const result = await subscriberCallback({}, rawMessage);
+
+      expect(result).toBeInstanceOf(Nack);
+      expect((result as Nack).requeue).toBe(false);
+    });
+
+    it('should nack WITH requeue when the handler throws any other (transient) error', async () => {
+      type SubscriberCallback = (
+        payload: Record<string, unknown>,
+        rawMessage: ConsumeMessage,
+      ) => Promise<Nack | undefined>;
+
+      const { amqpConnection, createSubscriber } = makeAmqpConnectionMock();
+      createSubscriber.mockResolvedValue({ consumerTag: 'tag-1' });
+      const gateway = new RabbitMqQueueGateway(amqpConnection);
+      const handler = vi.fn().mockRejectedValue(new Error('temporary downstream failure'));
+
+      await gateway.consume('notifications.order-placed', handler);
+
+      const subscriberCallback = createSubscriber.mock.calls[0][0] as SubscriberCallback;
+      const rawMessage = {
+        fields: { routingKey: 'order.placed' },
+        properties: { messageId: 'message-1' },
+      } as ConsumeMessage;
+
+      const result = await subscriberCallback({}, rawMessage);
+
+      expect(result).toBeInstanceOf(Nack);
+      expect((result as Nack).requeue).toBe(true);
     });
   });
 });

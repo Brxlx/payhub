@@ -1,9 +1,9 @@
 import { ID } from '@/core/entities/id';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
-import { Logger } from '@/domain/application/shared/gateways/logger';
+import { DomainEvent } from '@/domain/application/shared/events/domain-event';
 import { Queue } from '@/domain/application/shared/gateways/queue';
 
-import { DomainEvent } from './domain-event';
+import { Logger } from './logger';
 
 /**
  * Publica `events` em `exchange`, um por um, na ordem em que aparecem.

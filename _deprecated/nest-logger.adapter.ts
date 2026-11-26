@@ -1,8 +1,9 @@
 import { Injectable, Logger as NestLogger } from '@nestjs/common';
 
-import { Logger } from '@/domain/application/shared/gateways/logger';
 import { prefixedLogger } from '@/infra/helpers/prefixed-logger';
 import { EnvService } from '@/infra/shared/env/env.service';
+
+import { Logger } from './logger';
 
 /**
  * Implementação real de `Logger` sobre o `Logger` do próprio NestJS, via

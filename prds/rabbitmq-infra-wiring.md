@@ -38,7 +38,7 @@ conectar a ele.
 
 ## Decisões técnicas
 
-### 1. Nova dependência: `@golevelup/nestjs-rabbitmq`
+### 1. Nova dependência: `@golevelup/nestjs-rabbitmq` ✅ feito
 
 ```
 pnpm add @golevelup/nestjs-rabbitmq amqp-connection-manager amqplib
@@ -48,7 +48,7 @@ pnpm add -D @types/amqplib
 (`amqp-connection-manager`/`amqplib` são peer deps da lib — ela não os
 reexporta.)
 
-### 2. Variável de ambiente: `RABBITMQ_URL`
+### 2. Variável de ambiente: `RABBITMQ_URL` ✅ feito
 
 `.env.production.example` já tem `RABBITMQ_USER`/`RABBITMQ_PASSWORD`
 soltos (usados só pelo `docker-compose.yml` para configurar a imagem do
@@ -57,39 +57,42 @@ aplicação remontar a URI a partir de host/user/senha separados, seguimos
 o mesmo padrão já usado para `DATABASE_URL`: uma única variável de
 conexão.
 
-- [ ] `envSchema` (`src/infra/shared/env/env.schema.ts`) ganha:
+- [x] `envSchema` (`src/infra/shared/env/env.schema.ts`) ganha:
       `RABBITMQ_URL: z.url().startsWith('amqp://')`.
-- [ ] `.env.example`: `RABBITMQ_URL=amqp://guest:guest@localhost:5672`
+- [x] `.env.example`: `RABBITMQ_URL=amqp://guest:guest@localhost:5672`
       (combina com o `rabbitmq:4-management` do `docker-compose.yml`
       rodando localmente com usuário/senha default).
-- [ ] `.env.production.example`: `RABBITMQ_URL=amqp://admin:TROQUE_ESTA_SENHA@rabbitmq:5672`
+- [x] `.env.production.example`: `RABBITMQ_URL=amqp://admin:TROQUE_ESTA_SENHA@rabbitmq:5672`
       (nome do serviço do compose, mesma rede) — e `RABBITMQ_USER`/
       `RABBITMQ_PASSWORD` continuam existindo ali (usados só pela
       imagem oficial do RabbitMQ no compose, não pela app).
 
-### 3. `RabbitMqQueueGateway` — implementação de `Queue`
+### 3. `RabbitMqQueueGateway` — implementação de `Queue` ✅ feito
 
 Novo módulo de infra: `src/infra/messaging/`.
 
-- [ ] `src/infra/messaging/messaging.module.ts`: `RabbitMQModule.forRootAsync`
+- [x] `src/infra/messaging/messaging.module.ts`: `RabbitMQModule.forRootAsync`
       (do `@golevelup/nestjs-rabbitmq`), injetando `EnvService` para
       `uri: envService.get('RABBITMQ_URL')`, declarando só a exchange
       `ORDERS_EXCHANGE` (`orders.events`, tipo `topic`) em `exchanges`.
       Nenhuma fila declarada aqui (ver "Fora de escopo").
-- [ ] `src/infra/messaging/rabbitmq-queue.gateway.ts`: `RabbitMqQueueGateway
+- [x] `src/infra/messaging/rabbitmq-queue.gateway.ts`: `RabbitMqQueueGateway
       implements Queue`, injeta `AmqpConnection` (de
       `@golevelup/nestjs-rabbitmq`).
-  - [ ] `publish(exchange, message)`: chama
+  - [x] `publish(exchange, message)`: chama
         `amqpConnection.publish(exchange, message.routingKey,
-        message.payload, { messageId: message.messageId })` — usa o
-        campo nativo de propriedades AMQP `messageId` em vez de embutir
-        no payload, para o broker/consumidores conseguirem inspecionar
-        sem parsear o body. Qualquer erro do client (`amqplib`/
+        message.payload, { messageId: message.messageId, persistent:
+        true })` — usa o campo nativo de propriedades AMQP `messageId`
+        em vez de embutir no payload, para o broker/consumidores
+        conseguirem inspecionar sem parsear o body (`persistent: true`
+        foi incorporado durante a implementação, além do que este item
+        previa, para atender o requisito funcional de sobreviver a
+        restart do broker). Qualquer erro do client (`amqplib`/
         `amqp-connection-manager`) é capturado e relançado como
         `QueueError` (`QueueErrorMessagesConsts.SEND_TO_QUEUE_ERROR`) —
         nunca deixa o erro cru do AMQP vazar para o domínio (ver
         `queue.ts`, JSDoc de `publish`).
-  - [ ] `consume(queueName, handler)`: usa `amqpConnection.createSubscriber`
+  - [x] `consume(queueName, handler)`: usa `amqpConnection.createSubscriber`
         (API pública da lib para registrar subscriptions dinamicamente,
         em runtime — o mesmo mecanismo que o decorator `@RabbitSubscribe`
         usa por baixo) para registrar `handler` na fila `queueName`.
@@ -99,98 +102,101 @@ Novo módulo de infra: `src/infra/messaging/`.
         nenhum consumer real no projeto ainda, este caminho fica sem
         cobertura de teste de integração — só o shape é implementado
         para satisfazer o port.
-- [ ] `src/infra/messaging/messaging.module.ts` fornece o binding:
+- [x] `src/infra/messaging/messaging.module.ts` fornece o binding:
       `{ provide: Queue, useClass: RabbitMqQueueGateway }`, exportado.
 
-### 4. `NestLoggerAdapter` — implementação de `Logger`
+### 4. `NestLoggerAdapter` — implementação de `Logger` ✅ feito
 
-- [ ] `src/infra/logging/nest-logger.adapter.ts` (nova pasta
+- [x] `src/infra/logging/nest-logger.adapter.ts` (nova pasta
       `src/infra/logging/`): `NestLoggerAdapter implements Logger`,
       usando `prefixedLogger` (já existe em
       `@/infra/helpers/prefixed-logger`, mesmo helper usado por
       `DrizzleService`/`App`) para manter o mesmo formato de log do
       resto da infra.
-  - [ ] `error(message, meta)`: `meta`, quando presente, é serializado
-        (`JSON.stringify`) e anexado à mensagem — a API do `Logger` do
-        Nest (`error(message, trace?, context?)`) não tem um parâmetro
+  - [x] `error(message, meta)`: `meta`, quando presente, é serializado
+        (`JSON.stringify`, com indentação) e anexado à mensagem após uma
+        quebra de linha — a API do `Logger` do Nest
+        (`error(message, trace?, context?)`) não tem um parâmetro
         estruturado para metadata arbitrária.
-- [ ] Registrado como provider em `MessagingModule` (mesmo módulo do
+- [x] Registrado como provider em `MessagingModule` (mesmo módulo do
       `Queue` — os dois existem para o mesmo motivo: observar falhas de
       publish) via `{ provide: LoggerPort, useClass: NestLoggerAdapter }`
       (`LoggerPort` = alias de import para `@/domain/application/shared/gateways/logger`,
       evitando colidir com o `Logger` do `@nestjs/common` usado
       internamente pelo próprio adapter).
 
-### 5. DI no `OrderModule`
+### 5. DI no `OrderModule` ✅ feito
 
-- [ ] `order.module.ts` importa `MessagingModule`.
-- [ ] `MakeOrderService`/`CancelOrderService`
+- [x] `order.module.ts` importa `MessagingModule`.
+- [x] `MakeOrderService`/`CancelOrderService`
       (`src/infra/http/modules/Order/*.service.ts`) ganham `queue: Queue`
-      e `logger: Logger` no construtor, repassados ao `super(...)` —
-      hoje só repassam `ordersRepository`.
+      e `logger: Logger` no construtor, repassados ao `super(...)`.
 
 ## Escopo (checklist)
 
-- [ ] Dependências instaladas (`@golevelup/nestjs-rabbitmq` +
+- [x] Dependências instaladas (`@golevelup/nestjs-rabbitmq` +
       `amqp-connection-manager` + `amqplib` + `@types/amqplib`).
-- [ ] `RABBITMQ_URL` em `envSchema`, `.env.example`,
+- [x] `RABBITMQ_URL` em `envSchema`, `.env.example`,
       `.env.production.example`.
-- [ ] `MessagingModule` (`forRootAsync` com a exchange `orders.events`,
+- [x] `MessagingModule` (`forRootAsync` com a exchange `orders.events`,
       bindings de `Queue` e `Logger`).
-- [ ] `RabbitMqQueueGateway` (`publish` real + `consume` via
+- [x] `RabbitMqQueueGateway` (`publish` real + `consume` via
       `createSubscriber`), com testes unitários mockando
       `AmqpConnection`.
-- [ ] `NestLoggerAdapter`, com teste unitário verificando a formatação
+- [x] `NestLoggerAdapter`, com teste unitário verificando a formatação
       da mensagem/meta.
-- [ ] `order.module.ts` + `*.service.ts` atualizados para injetar
+- [x] `order.module.ts` + `*.service.ts` atualizados para injetar
       `Queue`/`Logger` de verdade.
-- [ ] `README.md`: nenhuma mudança de conteúdo necessária (seção 8 já
-      descreve exatamente esta topologia) — só confirmar que o exemplo
-      de publisher (8.2) continua compatível com o gateway implementado.
+- [x] `README.md`: confirmado — o exemplo de publisher (seção 8.2)
+      continua compatível com o gateway implementado (`amqpConnection
+      .publish(exchange, routingKey, payload, options)`, só que chamado
+      através do port `Queue` em vez de uma classe de publisher por
+      evento, e com `messageId`/`persistent: true` nas opções). Nenhuma
+      mudança de conteúdo foi necessária.
 
 ## Requisitos funcionais
 
 ### `RabbitMqQueueGateway.publish`
 
-- [ ] Publica no exchange/routingKey recebidos como parâmetros — nunca
+- [x] Publica no exchange/routingKey recebidos como parâmetros — nunca
       hardcoded no gateway (mesma razão do port: múltiplos bounded
       contexts podem reusar o mesmo `Queue`).
-- [ ] Propriedades AMQP da mensagem incluem `messageId` (vindo de
+- [x] Propriedades AMQP da mensagem incluem `messageId` (vindo de
       `QueueMessage.messageId`) e `persistent: true` (mensagem
       sobrevive a restart do broker — obrigatório para não perder
       eventos de negócio).
-- [ ] Qualquer exceção do client AMQP vira `QueueError`, preservando a
+- [x] Qualquer exceção do client AMQP vira `QueueError`, preservando a
       causa original (`cause` ou mensagem concatenada) para debug.
 
 ### `RabbitMqQueueGateway.consume`
 
-- [ ] Registra `handler` para `queueName` via `createSubscriber`.
-- [ ] Erros lançados pelo `handler` (ex.: `handler` rejeita a promise)
+- [x] Registra `handler` para `queueName` via `createSubscriber`.
+- [x] Erros lançados pelo `handler` (ex.: `handler` rejeita a promise)
       não devem ser engolidos pela lib — devem resultar em `nack`
       (redelivery), comportamento já default do `createSubscriber` da
       lib quando o handler lança; não precisa de código extra aqui.
-- [ ] **Sem fila real registrada neste PRD** — o método existe, mas
+- [x] **Sem fila real registrada neste PRD** — o método existe, mas
       nenhum caller o invoca ainda (ver "Fora de escopo").
 
 ### `NestLoggerAdapter.error`
 
-- [ ] `error('mensagem')` sem `meta`: loga só a mensagem.
-- [ ] `error('mensagem', { foo: 'bar' })`: loga mensagem + meta
-      serializado, de forma legível (não um blob JSON ilegível em uma
-      linha só — avaliar formatação durante a implementação).
+- [x] `error('mensagem')` sem `meta`: loga só a mensagem.
+- [x] `error('mensagem', { foo: 'bar' })`: loga mensagem + meta
+      serializado, de forma legível (quebra de linha + indentação, não
+      um blob JSON em uma linha só).
 
 ### `MessagingModule`
 
-- [ ] `RabbitMQModule.forRootAsync` injeta `EnvService`, usa
+- [x] `RabbitMQModule.forRootAsync` injeta `EnvService`, usa
       `RABBITMQ_URL`.
-- [ ] Declara a exchange `ORDERS_EXCHANGE` (de
+- [x] Declara a exchange `ORDERS_EXCHANGE` (de
       `@/core/consts/messaging.consts`), tipo `topic`.
-- [ ] Exporta os bindings de `Queue` e `Logger` para `OrderModule`
+- [x] Exporta os bindings de `Queue` e `Logger` para `OrderModule`
       importar.
 
 ## Impacto em testes existentes
 
-- [ ] Nenhum teste de `FakeQueue`/`FakeLogger`/`publishDomainEvents`/
+- [x] Nenhum teste de `FakeQueue`/`FakeLogger`/`publishDomainEvents`/
       `MakeOrderUseCase`/`CancelOrderUseCase` muda — todos continuam
       testando o port (`Queue`/`Logger`), não a implementação concreta.
       Isso é o ponto de ter ports: trocar o adapter não deveria quebrar
@@ -198,11 +204,16 @@ Novo módulo de infra: `src/infra/messaging/`.
 
 ## Novos testes
 
-- [ ] `rabbitmq-queue.gateway.spec.ts`: mocka `AmqpConnection.publish`
-      (vi.fn), verifica que `publish` chama com exchange/routingKey/
-      payload corretos e que uma rejeição do mock vira `QueueError`.
-- [ ] `nest-logger.adapter.spec.ts`: espiona o `Logger` do Nest
-      (`vi.spyOn`) e verifica o formato da chamada com/sem `meta`.
+- [x] `rabbitmq-queue.gateway.spec.ts`: mocka `AmqpConnection.publish`/
+      `createSubscriber` (vi.fn), verifica que `publish` chama com
+      exchange/routingKey/payload/`persistent: true` corretos, que uma
+      rejeição do mock vira `QueueError` preservando a causa original, e
+      que `consume` registra o handler e converte a entrega AMQP em
+      `QueueMessage`.
+- [x] `nest-logger.adapter.spec.ts`: espiona o `Logger` do Nest
+      (`vi.spyOn`) e verifica o formato da chamada com/sem `meta`
+      (incluindo que o `meta` serializado não vira uma linha única
+      ilegível).
 
 ## Arquivos envolvidos
 
@@ -237,7 +248,12 @@ Novo módulo de infra: `src/infra/messaging/`.
 - [ ] Primeiro consumer real (ex.: `notifications.order-placed`) — traz
       junto a decisão de DLX/DLQ (README seção 8.1) e idempotência do
       lado consumidor (`processed_messages` ou similar, README seção
-      8.4).
+      8.4). **Este é o próximo PRD**: hoje `orders.events` não tem
+      nenhuma fila vinculada, então uma mensagem publicada por
+      `MakeOrderUseCase`/`CancelOrderUseCase` chega ao exchange mas não
+      tem para onde ir (topic exchange sem binding descarta a
+      mensagem) — a publicação "funciona" de ponta a ponta no código,
+      mas não há ainda nada que a receba de fato no broker.
 - [ ] Testes de integração reais com RabbitMQ via Testcontainers (README
       seção 10) — hoje nenhum devDependency de Testcontainers existe no
       projeto; avaliar se vale a pena antes ou depois do primeiro
@@ -249,3 +265,25 @@ Novo módulo de infra: `src/infra/messaging/`.
       um worker de outbox, não diretamente pelos use cases.
 - [ ] Health check do RabbitMQ (`@nestjs/terminus`, README seção 12) —
       fora de escopo de mensageria em si.
+
+## Status
+
+Implementado e verificado contra o código em 2026-11-21: todos os itens
+de "Decisões técnicas", "Escopo", "Requisitos funcionais", "Impacto em
+testes existentes" e "Novos testes" batem com o que existe em
+`src/infra/messaging/`, `src/infra/logging/`, `src/infra/http/modules/Order/`
+e `src/infra/shared/env/env.schema.ts`. Nenhum gap encontrado em relação
+ao que este PRD previa — só um acréscimo não previsto no texto original
+(`persistent: true` em `publish`, já refletido nos itens acima).
+
+Observação à parte (não é um gap deste PRD, mas vale registrar): o JSDoc
+de `QueueMessage.messageId` (`queue.ts`) diz que quem publica "nunca
+ fabrica um novo [id] aqui" e reaproveita o id da linha de origem — mas
+`publishDomainEvents` (do PRD `publish-order-domain-events.md`) hoje
+ gera um `messageId` novo por chamada (`new ID().toValue()`), porque a
+ outbox ainda não existe. O comentário describe o estado pós-outbox, não
+ o atual; vale ajustar a redação quando a outbox for implementada para
+ não confundir quem ler o port antes disso.
+
+Falta apenas o que está listado em "Em aberto" acima — em particular o
+primeiro consumer real, que é o próximo PRD.

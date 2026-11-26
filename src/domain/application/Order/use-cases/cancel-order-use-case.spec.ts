@@ -1,9 +1,7 @@
 import { makeOrderFactory } from 'test/factories/make-order';
-import { FakeLogger } from 'test/gateways/fake-logger';
-import { FakeQueue } from 'test/gateways/fake-queue';
 import { InMemoryOrdersRepository } from 'test/repositories/in-memory-orders-repository';
 
-import { ORDER_ROUTING_KEYS, ORDERS_EXCHANGE } from '@/core/consts/messaging.consts';
+import { ORDER_ROUTING_KEYS } from '@/core/consts/messaging.consts';
 import { ID } from '@/core/entities/id';
 import { DomainEvents } from '@/domain/application/shared/events/domain-events';
 import { OrderCancelledEvent } from '@/domain/enterprise/entities/events/order-cancelled.event';
@@ -15,15 +13,11 @@ import { CancelOrderUseCase } from './cancel-order-use-case';
 
 describe('[CancelOrderUseCase]', () => {
   let inMemoryOrdersRepository: InMemoryOrdersRepository;
-  let fakeQueue: FakeQueue;
-  let fakeLogger: FakeLogger;
   let sut: CancelOrderUseCase;
 
   beforeEach(() => {
     inMemoryOrdersRepository = new InMemoryOrdersRepository();
-    fakeQueue = new FakeQueue();
-    fakeLogger = new FakeLogger();
-    sut = new CancelOrderUseCase(inMemoryOrdersRepository, fakeQueue, fakeLogger);
+    sut = new CancelOrderUseCase(inMemoryOrdersRepository);
 
     DomainEvents.clearHandlers();
     DomainEvents.clearMarkedAggregates();
@@ -123,48 +117,40 @@ describe('[CancelOrderUseCase]', () => {
     expect(order.domainEvents).toHaveLength(0);
   });
 
-  it('should publish the OrderCancelledEvent to the orders exchange', async () => {
+  it('should write the OrderCancelledEvent to the outbox in the same persistence call', async () => {
     const order = makeOrderFactory();
     await inMemoryOrdersRepository.create(order);
+    inMemoryOrdersRepository.outboxEvents = []; // descarta o OrderPlaced da criação acima
 
     const result = await sut.execute({ orderId: order.id.toValue() });
 
     expect(result.isRight()).toBeTruthy();
 
-    expect(fakeQueue.publishedMessages).toHaveLength(1);
-    expect(fakeQueue.publishedMessages[0]).toMatchObject({
-      exchange: ORDERS_EXCHANGE,
-      message: {
-        routingKey: ORDER_ROUTING_KEYS.CANCELLED,
-        payload: { orderId: order.id.toValue() },
-      },
+    // O use case não conhece mais a Queue: quem publica de fato é o
+    // OutboxDispatcherService, a partir do que o repositório grava aqui —
+    // ver prds/outbox-and-order-placed-consumer.md.
+    expect(inMemoryOrdersRepository.outboxEvents).toHaveLength(1);
+    expect(inMemoryOrdersRepository.outboxEvents[0]).toMatchObject({
+      aggregateType: 'Order',
+      aggregateId: order.id.toValue(),
+      eventType: ORDER_ROUTING_KEYS.CANCELLED,
+      payload: { orderId: order.id.toValue() },
     });
   });
 
-  it('should still return right({ order }) even when publishing fails', async () => {
-    fakeQueue.setPublishFailure();
-
+  it('should capture pending events before the repository clears them, so the outbox row still gets written', async () => {
     const order = makeOrderFactory();
     await inMemoryOrdersRepository.create(order);
-
-    const result = await sut.execute({ orderId: order.id.toValue() });
-
-    expect(result.isRight()).toBeTruthy();
-    expect(fakeLogger.errors).toHaveLength(1);
-  });
-
-  it('should capture pending events before the repository clears them, so publish still happens', async () => {
-    const order = makeOrderFactory();
-    await inMemoryOrdersRepository.create(order);
+    inMemoryOrdersRepository.outboxEvents = [];
 
     const result = await sut.execute({ orderId: order.id.toValue() });
 
     expect(result.isRight()).toBeTruthy();
 
     // Regressão: `InMemoryOrdersRepository.update` limpa `order.domainEvents`
-    // internamente, mas `publishDomainEvents` ainda deve ter publicado o
-    // evento, pois o use case o capturou antes dessa chamada.
+    // internamente, mas a outbox ainda deve ter sido escrita, pois o
+    // repositório captura os eventos pendentes antes disso.
     expect(order.domainEvents).toHaveLength(0);
-    expect(fakeQueue.publishedMessages).toHaveLength(1);
+    expect(inMemoryOrdersRepository.outboxEvents).toHaveLength(1);
   });
 });

@@ -1,8 +1,9 @@
-import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
 import { Injectable } from '@nestjs/common';
 
 import { QueueErrorMessagesConsts } from '@/core/consts/queue.consts';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
+import { QueueMessageRejectedError } from '@/domain/application/shared/errors/queue-message-rejected.error';
 import { Queue, QueueMessage, QueueMessageHandler } from '@/domain/application/shared/gateways/queue';
 
 /**
@@ -45,31 +46,50 @@ export class RabbitMqQueueGateway implements Queue {
    * Registra `handler` para `queueName` via `AmqpConnection.createSubscriber`
    * — o mesmo mecanismo que o decorator `@RabbitSubscribe` usa por baixo,
    * só que acionável em runtime. O binding fila↔exchange↔routingKey já
-   * foi resolvido pela topologia de infra antes da entrega (ver JSDoc de
-   * `Queue.consume`) — este método só traduz a entrega AMQP para
-   * `QueueMessage` e repassa ao `handler`.
+   * foi resolvido pela topologia de infra antes da entrega (`RabbitMQModule`
+   * queues, ver `messaging.module.ts`) — este método só traduz a entrega
+   * AMQP para `QueueMessage`, repassa ao `handler` e traduz o resultado em
+   * ack/nack.
    *
-   * Sem nenhuma fila real registrada neste projeto ainda (ver PRD
-   * `rabbitmq-infra-wiring`, "Fora de escopo"), este caminho fica sem
-   * cobertura de teste de integração — só o shape é implementado para
-   * satisfazer o port.
+   * `createQueueIfNotExists: false`: a fila já é declarada estaticamente
+   * pela topologia do módulo (incluindo seu `deadLetterExchange`) — se
+   * este método também pudesse criar filas on-the-fly, uma fila mal
+   * configurada (sem DLX) poderia ser criada silenciosamente por engano.
    *
-   * Erro lançado por `handler` (promise rejeitada) não é tratado aqui: a
-   * lib já faz `nack` (redelivery) por padrão quando o handler lança —
-   * comportamento default do `createSubscriber`, sem necessidade de
-   * código extra.
+   * Resultado do `handler`, via `SubscribeResponse` (`Nack | undefined`):
+   * - `handler` resolve sem lançar: retorna `undefined` → ack (sucesso).
+   * - `handler` lança `QueueMessageRejectedError`: rejeição PERMANENTE —
+   *   retorna `new Nack(false)` (nack sem requeue → dead-letter queue),
+   *   ver JSDoc de `Queue.consume`.
+   * - `handler` lança qualquer outro erro: falha transiente — retorna
+   *   `new Nack(true)` (nack COM requeue, para nova tentativa).
+   *
+   * O erro nunca é relançado para fora do callback: deixar o `createSubscriber`
+   * tratar uma promise rejeitada aplicaria o comportamento default da lib
+   * (nack com requeue sempre), que não diferencia rejeição permanente de
+   * falha transiente — por isso o catch aqui e a tradução explícita.
    */
   async consume(queueName: string, handler: QueueMessageHandler): Promise<void> {
     try {
       await this.amqpConnection.createSubscriber<Record<string, unknown>>(
         async (payload, rawMessage) => {
-          await handler({
-            messageId: (rawMessage?.properties.messageId as string) ?? '',
-            routingKey: rawMessage?.fields.routingKey ?? '',
-            payload: payload ?? {},
-          });
+          try {
+            await handler({
+              messageId: (rawMessage?.properties.messageId as string) ?? '',
+              routingKey: rawMessage?.fields.routingKey ?? '',
+              payload: payload ?? {},
+            });
+
+            return undefined;
+          } catch (error) {
+            if (error instanceof QueueMessageRejectedError) {
+              return new Nack(false);
+            }
+
+            return new Nack(true);
+          }
         },
-        { queue: queueName },
+        { queue: queueName, createQueueIfNotExists: false },
         `RabbitMqQueueGateway.consume:${queueName}`,
       );
     } catch (error) {

@@ -1,9 +1,5 @@
-import { ORDERS_EXCHANGE } from '@/core/consts/messaging.consts';
 import { ID } from '@/core/entities/id';
 import { Either, left, right } from '@/core/types/either';
-import { publishDomainEvents } from '@/domain/application/shared/events/publish-domain-events';
-import { Logger } from '@/domain/application/shared/gateways/logger';
-import { Queue } from '@/domain/application/shared/gateways/queue';
 import { OrderError } from '@/domain/enterprise/entities/errors/order.error';
 import { OrderItemError } from '@/domain/enterprise/entities/errors/order-item.error';
 import { Order } from '@/domain/enterprise/entities/order';
@@ -32,11 +28,7 @@ type MakeOrderUseCaseResponse = Either<OrderError, { order: Order }>;
  * — não existe um estado "rascunho salvo" intermediário na API.
  */
 export class MakeOrderUseCase {
-  constructor(
-    private readonly ordersRepository: OrdersRepository,
-    private readonly queue: Queue,
-    private readonly logger: Logger,
-  ) {}
+  constructor(private readonly ordersRepository: OrdersRepository) {}
 
   async execute({ customerId, items }: MakeOrderUseCaseRequest): Promise<MakeOrderUseCaseResponse> {
     const customerIdOrError = this.validateCustomerId(customerId);
@@ -117,19 +109,14 @@ export class MakeOrderUseCase {
   }
 
   /**
-   * Captura os eventos pendentes ANTES de persistir: `ordersRepository.create`
-   * despacha `order.domainEvents` via `DomainEvents` internamente, o que
-   * limpa o array como efeito colateral (ver
-   * `prds/publish-order-domain-events.md`, seção "Armadilha de
-   * ordenação"). Só publica na `Queue` depois que a persistência resolver
-   * sem lançar — nunca publica um evento de um pedido que não foi de fato
-   * salvo.
+   * Só persiste. A gravação dos eventos pendentes na outbox (e a
+   * publicação de fato no broker, feita por um worker separado) é
+   * responsabilidade do `OrdersRepository` — ver
+   * `prds/outbox-and-order-placed-consumer.md`. Isso é o que garante que
+   * esta chamada nunca espera por uma publicação no RabbitMQ: o único
+   * custo é a transação local que já ia acontecer de qualquer forma.
    */
   private async persistOrder(order: Order): Promise<void> {
-    const pendingEvents = [...order.domainEvents];
-
     await this.ordersRepository.create(order);
-
-    await publishDomainEvents(this.queue, this.logger, ORDERS_EXCHANGE, pendingEvents);
   }
 }

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/require-await */
+import { ORDERS_EXCHANGE } from '@/core/consts/messaging.consts';
 import {
   FindManyOrdersParams,
   FindManyOrdersResult,
@@ -6,6 +7,8 @@ import {
 } from '@/domain/application/Order/repositories/orders.repository';
 import { DomainEvents } from '@/domain/application/shared/events/domain-events';
 import { Order } from '@/domain/enterprise/entities/order';
+import { OutboxEventMapper } from '@/infra/database/drizzle/mappers/outbox-event.mapper';
+import { OutboxEventInsert } from '@/infra/database/drizzle/schemas/outbox-event.schema';
 
 /**
  * Double de `OrdersRepository` para uso em testes (unitários de use-case,
@@ -16,12 +19,26 @@ import { Order } from '@/domain/enterprise/entities/order';
 export class InMemoryOrdersRepository implements OrdersRepository {
   public items = new Map<string, Order>();
 
+  /**
+   * Espelha o que `DrizzleOrdersRepository.create`/`update` grava em
+   * `outbox_events` na mesma transação — ver
+   * `prds/outbox-and-order-placed-consumer.md`. Specs de use-case devem
+   * asserir aqui, nunca mais em `FakeQueue.publishedMessages` (o use case
+   * não conhece mais a `Queue`).
+   */
+  public outboxEvents: OutboxEventInsert[] = [];
+
   async create(order: Order): Promise<void> {
+    // Captura ANTES de persistir/despachar: `DomainEvents.dispatchEventsForAggregate`
+    // limpa `order.domainEvents` como efeito colateral (ver `AggregateRoot`/
+    // `DomainEvents`).
+    const pendingEvents = [...order.domainEvents];
+
     this.items.set(order.id.toValue(), order);
+    this.outboxEvents.push(...OutboxEventMapper.toPersistence(pendingEvents, 'Order', ORDERS_EXCHANGE));
 
     // Simula o que a implementação real (Drizzle) deve fazer após o commit
-    // da transação: disparar os domain events marcados pelo agregado — ver
-    // TODO em `MakeOrderUseCase.persistOrder`.
+    // da transação: disparar os domain events marcados pelo agregado.
     DomainEvents.dispatchEventsForAggregate(order.id);
   }
 
@@ -45,7 +62,10 @@ export class InMemoryOrdersRepository implements OrdersRepository {
       return;
     }
 
+    const pendingEvents = [...order.domainEvents];
+
     this.items.set(order.id.toValue(), order);
+    this.outboxEvents.push(...OutboxEventMapper.toPersistence(pendingEvents, 'Order', ORDERS_EXCHANGE));
 
     DomainEvents.dispatchEventsForAggregate(order.id);
   }

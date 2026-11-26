@@ -1,4 +1,4 @@
-import { Logger } from '@/domain/application/shared/gateways/logger';
+import { Logger } from './logger';
 
 /**
  * Double de `Logger` para uso em testes — coleta as chamadas a `error` em
