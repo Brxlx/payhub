@@ -45,11 +45,10 @@ describe('[MakeOrderUseCase]', () => {
     });
 
     expect(result.isRight()).toBeTruthy();
+    assert(result.isRight());
 
-    if (result.isRight()) {
-      expect(result.value.order.status.is('PLACED')).toBeTruthy();
-      expect(result.value.order.total.equals(Money.fromCents(2500))).toBeTruthy();
-    }
+    expect(result.value.order.status.is('PLACED')).toBeTruthy();
+    expect(result.value.order.total.equals(Money.fromCents(2500))).toBeTruthy();
   });
 
   it('should not create an order with an invalid customerId', async () => {
@@ -103,11 +102,10 @@ describe('[MakeOrderUseCase]', () => {
 
     expect(result.isRight()).toBeTruthy();
     expect(handler).toHaveBeenCalledTimes(1);
+    assert(result.isRight());
 
-    if (result.isRight()) {
-      // o agregado limpa seus eventos assim que o DomainEvents os despacha
-      expect(result.value.order.domainEvents).toHaveLength(0);
-    }
+    // o agregado limpa seus eventos assim que o DomainEvents os despacha
+    expect(result.value.order.domainEvents).toHaveLength(0);
   });
 
   it('should write the OrderPlacedEvent to the outbox in the same persistence call', async () => {
