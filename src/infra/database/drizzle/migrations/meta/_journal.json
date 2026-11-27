@@ -8,6 +8,13 @@
       "when": 1793716828434,
       "tag": "0000_create-orders",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795817045647,
+      "tag": "0001_create-outbox-events-and-consumed-message",
+      "breakpoints": true
     }
   ]
 }
