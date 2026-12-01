@@ -53,6 +53,12 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
   // Instância do Drizzle ORM
   private _db: Database | undefined = undefined;
 
+  // Segunda instância do Drizzle, sobre o MESMO pool, mas sem o logger de
+  // query — para código que roda em loop (ex.: polling de worker) e cuja
+  // query, bem-sucedida, não tem valor em aparecer no log a cada ciclo
+  // (ver `quietDb`/`transactionQuiet`).
+  private _quietDb: Database | undefined = undefined;
+
   // Cache do schema para evitar recriações desnecessárias
   private _schemaCache: DatabaseSchema | undefined = undefined;
 
@@ -83,6 +89,22 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
       throw new Error('DrizzleService não foi inicializado. Certifique-se de que onModuleInit foi chamado.');
     }
     return this._db;
+  }
+
+  /**
+   * Mesma conexão/schema de `db`, mas sem o logger de query (ver
+   * `onModuleInit`). Existe para código de infra que roda em loop — hoje,
+   * só o polling do `OutboxDispatcherService`/`DrizzleOutboxEventsRepository`
+   * — e cuja query de rotina (sem linhas pendentes, o caso comum) não
+   * deveria gerar uma linha de log a cada ciclo. Repositórios acionados
+   * por um evento real (ex.: uma mensagem chegando num consumer) devem
+   * continuar usando `db`, não isto.
+   */
+  get quietDb(): Database {
+    if (!this._quietDb) {
+      throw new Error('DrizzleService não foi inicializado. Certifique-se de que onModuleInit foi chamado.');
+    }
+    return this._quietDb;
   }
 
   /**
@@ -179,6 +201,9 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
         : undefined,
     });
 
+    // Mesmo pool, mesmo schema, sem logger — ver JSDoc de `quietDb`.
+    this._quietDb = drizzle(this.pool, { schema: drizzleSchemaConfig });
+
     // Testa a conexão
     try {
       const client = await this.pool.connect();
@@ -272,6 +297,14 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
    */
   async transaction<T>(callback: (tx: NodePgDatabase<any>) => Promise<T>): Promise<T> {
     return await this.db.transaction(callback);
+  }
+
+  /**
+   * Mesmo que `transaction`, mas sobre `quietDb` (sem log de query) — ver
+   * JSDoc de `quietDb` para quando usar isto em vez de `transaction`.
+   */
+  async transactionQuiet<T>(callback: (tx: NodePgDatabase<any>) => Promise<T>): Promise<T> {
+    return await this.quietDb.transaction(callback);
   }
 
   /**

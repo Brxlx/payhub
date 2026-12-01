@@ -18,9 +18,15 @@ export class DrizzleOutboxEventsRepository implements OutboxEventsRepository {
    * linhas diferentes em vez de disputar as mesmas. A transação em si é
    * curta: só reivindica (marca `attempts`/`lastAttemptAt`) e fecha antes
    * de qualquer publicação no broker acontecer — ver JSDoc do port.
+   *
+   * Usa `transactionQuiet` (não `transaction`): isto roda a cada tick do
+   * `OutboxDispatcherService` (por padrão, a cada 1s —
+   * `OUTBOX_POLL_INTERVAL_MS`), e o caso comum é não haver nenhuma linha
+   * pendente — logar essa query de rotina no `DrizzleService` a cada
+   * segundo é ruído puro, não sinal (ver JSDoc de `DrizzleService.quietDb`).
    */
   async claimPending(batchSize: number): Promise<OutboxEventRow[]> {
-    return this.drizzle.transaction(async (tx) => {
+    return this.drizzle.transactionQuiet(async (tx) => {
       const rows = await tx
         .select()
         .from(outboxEvents)
@@ -53,7 +59,10 @@ export class DrizzleOutboxEventsRepository implements OutboxEventsRepository {
   }
 
   async markProcessed(id: string): Promise<void> {
-    await this.drizzle.db.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, id));
+    await this.drizzle.db
+      .update(outboxEvents)
+      .set({ processedAt: new Date() })
+      .where(eq(outboxEvents.id, id));
   }
 
   async recordFailure(id: string, error: string): Promise<void> {
