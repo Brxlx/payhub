@@ -6,6 +6,10 @@ export default defineConfig({
     globals: true,
     root: './',
     fsModuleCache: true,
+    // Testes de integração (Postgres + RabbitMQ reais via Testcontainers)
+    // vivem numa suíte própria — ver `vitest.config.integration.mjs`,
+    // `pnpm test:integration` — para nunca exigir Docker na suíte unitária.
+    exclude: ['**/node_modules/**', 'test/integration/**'],
   },
   resolve: {
     tsconfigPaths: true,

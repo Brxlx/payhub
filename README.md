@@ -605,6 +605,15 @@ Leituras recomendadas:
 | E2E | HTTP completo | Supertest | Fluxo de criação de pedido |
 | Contrato | Schemas Zod | Vitest | Garantir que schema aceita/rejeita payloads esperados |
 
+> ✅ **Implementado**: os testes de integração (Postgres + RabbitMQ reais
+> via Testcontainers) já existem em `test/integration/` — ver
+> `prds/testcontainers-integration-tests.md`. Rodam numa suíte separada da
+> unitária, via `pnpm test:integration` (exige Docker disponível
+> localmente); `pnpm test`/`pnpm test:watch` continuam rápidos e sem
+> Docker. Cobrem repositório Drizzle contra Postgres real (incluindo
+> concorrência real do `SELECT ... FOR UPDATE SKIP LOCKED`) e o round-trip
+> completo outbox → publish → consume → ack/DLQ contra RabbitMQ real.
+
 ```ts
 // test/integration/orders.repository.spec.ts
 describe('DrizzleOrderRepository', () => {

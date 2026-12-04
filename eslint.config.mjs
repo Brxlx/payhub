@@ -24,7 +24,7 @@ export default tseslint.config(
       sourceType: 'commonjs',
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['vitest.config.mjs']
+          allowDefaultProject: ['vitest.config.mjs', 'vitest.config.integration.mjs']
         },
         tsconfigRootDir: import.meta.dirname,
       },

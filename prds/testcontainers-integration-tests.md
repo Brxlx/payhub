@@ -1,5 +1,24 @@
 # PRD — Testes de integração reais (Testcontainers: Postgres + RabbitMQ)
 
+## Status
+
+**Implementado e verificado.** `pnpm test:integration` roda verde no
+ambiente do usuário (4 arquivos, 14 testes, ~14s, com Docker local).
+Todos os itens do escopo e dos requisitos funcionais abaixo estão
+marcados `[x]`. Nenhuma mudança de código de produção foi necessária.
+
+O que mudou em relação ao rascunho original (descoberto ao rodar contra
+contêineres reais — ver "Lições aprendidas" no fim):
+
+- `process.env` no `globalSetup` não chega aos workers — trocado por
+  `provide`/`inject` + novo `inject-env.ts` (item 3).
+- `getConnectionUri()` devolve `postgres://`; o `envSchema` exige
+  `postgresql://` — normalizado no `globalSetup`.
+- O teste de `SKIP LOCKED` via `Promise.all` era não-determinístico —
+  trocado por um lock manual em transação aberta.
+- No round-trip, o `messageId` é o id da linha da outbox, não o id do
+  pedido — os testes passaram a lê-lo da outbox.
+
 ## Contexto
 
 Os dois PRDs de mensageria (`rabbitmq-infra-wiring.md`,
@@ -47,10 +66,10 @@ projeto).
   continua manual/local por enquanto — ver "Em aberto". Não envolve
   mudança de comportamento de produção, então não é bloqueante.
 - **Escalonamento horizontal do worker da outbox** (múltiplas réplicas
-  da aplicação). O teste de concorrência do `SKIP LOCKED` aqui prova
-  que duas chamadas concorrentes a `claimPending` dentro do MESMO
-  processo não disputam a mesma linha — não sobe duas instâncias do
-  `OutboxDispatcherService` nem simula múltiplos containers de app.
+  da aplicação). O teste do `SKIP LOCKED` aqui prova que
+  `claimPending` pula linhas travadas por outra transação — não sobe
+  duas instâncias do `OutboxDispatcherService` nem simula múltiplos
+  containers de app.
 - **Segundo consumer, bounded context de Notifications real,
   reprocessamento de DLQ, health check** — todos já listados como "Em
   aberto" nos PRDs anteriores e continuam fora daqui.
@@ -65,14 +84,8 @@ projeto).
 pnpm add -D testcontainers @testcontainers/postgresql @testcontainers/rabbitmq
 ```
 
-Nenhuma dependência de produção muda. **Esta sessão não tem acesso a
-shell no dispositivo do usuário** (mesma limitação dos PRDs anteriores)
-— o `package.json` é editado para listar as novas devDependencies, mas
-quem precisa rodar o `pnpm add` de fato (ou `pnpm install` depois de eu
-editar o `package.json`) é o usuário, antes de tentar rodar a suíte
-nova. Sem versão fixada no texto deste PRD — `pnpm add` resolve a
-última versão compatível com o `testcontainers` core; o `pnpm-lock.yaml`
-resultante é que fixa isso de fato.
+Nenhuma dependência de produção muda. Instaladas pelo usuário
+(`^12.2.2` os três pacotes); o `pnpm-lock.yaml` fixa as versões.
 
 ### 2. Config de teste separada, sem Docker na suíte unitária padrão
 
@@ -82,22 +95,22 @@ specs unitários (`src/**/*.spec.ts`). Testes de integração vivem numa
 suíte própria, para nunca forçar quem só quer rodar a suíte unitária a
 ter Docker disponível:
 
-- [ ] Novo `test/integration/` (paralelo ao `test/` atual, que guarda
+- [x] Novo `test/integration/` (paralelo ao `test/` atual, que guarda
       as "Fakes"/factories dos testes unitários).
-- [ ] Novo `vitest.config.integration.mjs` (mesma base do
+- [x] Novo `vitest.config.integration.mjs` (mesma base do
       `vitest.config.mjs` — `swc.vite`, `tsconfigPaths` — mas
       `include: ['test/integration/**/*.integration.spec.ts']`,
       `testTimeout`/`hookTimeout` bem mais altos — subir dois
       containers Docker custa segundos, não milissegundos — e
       `globalSetup` apontando para o helper do item 3).
-- [ ] `package.json`: novo script `"test:integration": "vitest run
+- [x] `package.json`: novo script `"test:integration": "vitest run
       --config ./vitest.config.integration.mjs"`. O script
       `"test:e2e"` existente **é removido** — ele já referenciava um
       `vitest.config.e2e.mjs` que nunca chegou a ser criado (resíduo de
       um scaffold anterior; nada depende dele hoje). Quando um PRD de
       E2E HTTP real existir, ele recria o conceito do zero com o nome
       que fizer sentido na hora (não necessariamente o mesmo).
-- [ ] `vitest.config.mjs` ganha `exclude: ['test/integration/**']`
+- [x] `vitest.config.mjs` ganha `exclude: ['test/integration/**']`
       (defensivo — hoje já não bateria no `include` implícito de specs
       unitários, mas evita qualquer ambiguidade futura).
 
@@ -110,7 +123,7 @@ containers, compartilhado por todos os arquivos de
 `test/integration/**`**, subido/derrubado uma vez via `globalSetup` do
 Vitest.
 
-- [ ] `test/integration/setup/global-setup.ts` (apontado pelo
+- [x] `test/integration/setup/global-setup.ts` (apontado pelo
       `globalSetup` do `vitest.config.integration.mjs`):
   1. Sobe `PostgreSqlContainer` (`@testcontainers/postgresql`, imagem
      `postgres:16` — mesma do README seção 2/10) e `RabbitMQContainer`
@@ -121,17 +134,26 @@ Vitest.
      `migrate(db, { migrationsFolder })` (`drizzle-orm/node-postgres/migrator`
      — API runtime, não `drizzle-kit` CLI) — prova, de quebra, que as
      migrações já geradas aplicam limpo do zero.
-  3. Escreve `process.env.DATABASE_URL`/`process.env.RABBITMQ_URL` com
-     as URLs de conexão dos containers **antes** de qualquer teste
-     bootar um módulo Nest. Isso funciona sem precisar sobrescrever
-     `EnvService`/`ConfigModule` via DI: `ConfigModule.forRoot` (via
-     `dotenv`) nunca sobrescreve uma variável que já existe em
-     `process.env` — então o `.env` real do projeto (apontando para o
-     Postgres/RabbitMQ de desenvolvimento) é ignorado nesta suíte sem
-     precisar editá-lo.
+  3. Repassa as URLs dos containers aos workers via
+     `provide('integrationEnv', { databaseUrl, rabbitmqUrl, baseUrl })`
+     — **não** por mutação de `process.env` aqui: o `globalSetup` roda no
+     processo principal e cada worker tem seu próprio `process.env`
+     (a versão original deste PRD fazia isso e todos os testes acabaram
+     rodando contra o `.env` real/Postgres de desenvolvimento).
+     `getConnectionUri()` devolve `postgres://`, mas o `envSchema` exige
+     `postgresql://` — a URL é normalizada antes de ser repassada.
+     `getAmqpUrl()` não inclui credenciais (`amqp://host:porta`); o
+     amqplib usa `guest/guest` por padrão, o mesmo do container.
   4. Retorna a função de teardown (chamada automaticamente pelo Vitest
      ao final de toda a suíte) que para os dois containers.
-- [ ] `test/integration/setup/truncate-tables.ts`: helper chamado num
+- [x] `test/integration/setup/inject-env.ts` (primeiro item de
+      `setupFiles`): lê `inject('integrationEnv')` e só então seta
+      `process.env.DATABASE_URL`/`RABBITMQ_URL`/`BASE_URL`/`NODE_ENV`
+      DENTRO do worker. Com isso `ConfigModule.forRoot` (dotenv não
+      sobrescreve variável já presente) ignora o `.env` real sem precisar
+      mockar `EnvService`. A ordem em `setupFiles` importa: precisa vir
+      antes de `truncate-tables.ts`.
+- [x] `test/integration/setup/truncate-tables.ts`: helper chamado num
       `afterEach` global (`setupFiles` do config) que roda `TRUNCATE
       orders, order_items, outbox_events, consumed_messages RESTART
       IDENTITY CASCADE` — cada teste começa com as tabelas vazias, sem
@@ -143,127 +165,143 @@ Vitest.
 inteiro; mesmo estilo dos specs unitários de hoje, só que contra um
 banco real):
 
-- [ ] Instancia `DrizzleService` diretamente (`new DrizzleService(stubEnvService)`,
+- [x] Instancia `DrizzleService` diretamente (`new DrizzleService(stubEnvService)`,
       chamando `onModuleInit()` manualmente — `stubEnvService.get('DATABASE_URL')`
       devolve a URL do container), depois os repositórios (`DrizzleOrdersRepository`,
       `DrizzleOutboxEventsRepository`, `DrizzleConsumedMessagesRepository`)
       recebendo essa instância.
-- [ ] Cobre: `create`/`update` gravando outbox atomicamente;
-      `claimPending` com `SKIP LOCKED` sob concorrência real; upsert
-      atômico de `consumed_messages.attempts`.
+- [x] Cobre: `create`/`update` gravando outbox atomicamente;
+      `claimPending` com `SKIP LOCKED` contra linhas travadas de verdade
+      (lock manual, ver Requisitos funcionais); upsert atômico de
+      `consumed_messages.attempts`.
 
 **Nível 2 — Round-trip de mensageria completo** (este sim bootando um
 `Nest` real, único jeito de validar a topologia declarada no módulo):
 
-- [ ] `Test.createTestingModule({ imports: [DatabaseModule, MessagingModule] }).compile()`
+- [x] `Test.createTestingModule({ imports: [DatabaseModule, MessagingModule] }).compile()`
       seguido de `.init()` — isso executa de fato
       `RabbitMQModule.forRootAsync` (exchange/filas/DLX declaradas),
       `OutboxDispatcherService.onModuleInit` e
       `OrderPlacedNotificationConsumer.onModuleInit`.
-- [ ] Reaproveita as mesmas constantes de produção
+- [x] Reaproveita as mesmas constantes de produção
       (`NOTIFICATION_QUEUES.ORDER_PLACED`, `ORDERS_EXCHANGE`,
       `ORDERS_DLQ`) — não cria fila "fake só de teste": o objetivo
       explícito é provar que a topologia de produção funciona de
       verdade contra um broker real.
-- [ ] Para controlar quando a mensagem deve falhar (e cair na DLQ), o
+- [x] Para controlar quando a mensagem deve falhar (e cair na DLQ), o
       teste faz `vi.spyOn(orderPlacedConsumer as any, 'notify')` —
       mesmo mecanismo já usado em `order-placed-notification.consumer.spec.ts`
       — já que não existe (nem deveria existir só para teste) um gancho
       de falha controlável a partir de fora da classe.
-- [ ] Para confirmar que uma mensagem rejeitada permanentemente chegou
+- [x] Para confirmar que uma mensagem rejeitada permanentemente chegou
       na DLQ, o teste consome diretamente de `orders.events.dlq` via
       `amqpConnection.channel.get(ORDERS_DLQ, { noAck: true })` (API
       crua do `amqplib`, exposta por `AmqpConnection.channel`) — não
       reusa `OrderPlacedNotificationConsumer` para isso, já que ele só
-      escuta a fila principal.
-- [ ] Como só existe UM par de containers pra suíte inteira, e specs de
+      escuta a fila principal. O retorno de `channel.get` é
+      `GetMessage | false` (não `ConsumeMessage`).
+- [x] Como só existe UM par de containers pra suíte inteira, e specs de
       round-trip dentro do mesmo arquivo já rodam seriais (comportamento
       padrão do Vitest), não há necessidade de nomes de fila efêmeros
       por teste — basta o `afterEach` do item 3 limpar as tabelas, e
-      cada teste usar um `orderId`/`messageId` novo (`new ID()`).
+      cada teste usar um `messageId` novo.
 
 ### 5. `OutboxDispatcherService`/consumers chamados diretamente, não via timer real
 
 Os specs de integração chamam `outboxDispatcherService.run()`
-diretamente (igual o spec unitário já faz) em vez de esperar o
-`setInterval` real de 1s — determinístico e rápido. O `onModuleInit`
-dos dois (`OutboxDispatcherService`, `OrderPlacedNotificationConsumer`)
-continua rodando normalmente ao `.init()` do módulo (é isso que registra
-o consumer na fila de verdade); só o *polling automático* da outbox não
-é esperado passivamente pelo teste.
+diretamente (igual o spec unitário já faz) e depois esperam o efeito
+com `waitFor`. O `onModuleInit` dos dois (`OutboxDispatcherService`,
+`OrderPlacedNotificationConsumer`) continua rodando normalmente ao
+`.init()` do módulo — inclusive o `setInterval` automático de 1s do
+dispatcher, que segue ativo em paralelo (sem mudança em produção para
+desligar isso). Isso é inofensivo: o `claimPending` usa `SKIP LOCKED` e a
+guarda `isRunning` evita sobreposição.
+
+**Cuidado com o `messageId`:** mensagens publicadas via outbox usam o
+id da LINHA da outbox (`OutboxEventMapper` gera um id novo;
+`messageId: row.id`), não o id do pedido. `consumed_messages` é
+indexada por esse id — os testes o leem de `outbox_events` pelo
+`aggregateId` (via `DrizzleService`, sem ampliar o port de produção).
 
 ### 6. Scripts e arquivos de ambiente
 
-- [ ] `package.json`: `"test:integration"` novo (ver item 2);
+- [x] `package.json`: `"test:integration"` novo (ver item 2);
       `"test:e2e"` removido.
-- [ ] Nenhuma mudança em `.env`/`.env.example`/`.env.production.example`
+- [x] Nenhuma mudança em `.env`/`.env.example`/`.env.production.example`
       — a suíte de integração nunca lê o `.env` real (ver item 3.3).
-- [ ] `README.md`, seção 10 (tabela de testes): linha "Integração" já
+- [x] `README.md`, seção 10 (tabela de testes): linha "Integração" já
       existe na tabela e já cita Testcontainers — só adicionar uma nota
       de que isso agora está implementado (`test/integration/`,
       `pnpm test:integration`), sem mudar o conteúdo da tabela em si.
 
 ## Escopo (checklist)
 
-- [ ] Dependências: `testcontainers`, `@testcontainers/postgresql`,
-      `@testcontainers/rabbitmq` em `devDependencies`.
-- [ ] `vitest.config.integration.mjs` + script `test:integration`;
-      script `test:e2e` removido.
-- [ ] `test/integration/setup/global-setup.ts` (sobe os 2 containers +
+- [x] Dependências: `testcontainers`, `@testcontainers/postgresql`,
+      `@testcontainers/rabbitmq` em `devDependencies` (instaladas pelo
+      usuário, `^12.2.2`).
+- [x] `vitest.config.integration.mjs` + script `test:integration`;
+      script `test:e2e`/`test:e2e:watch` removidos (apontavam para um
+      `vitest.config.e2e.mjs` que nunca existiu).
+- [x] `test/integration/setup/global-setup.ts` (sobe os 2 containers +
       roda migrações reais + exporta `DATABASE_URL`/`RABBITMQ_URL`).
-- [ ] `test/integration/setup/truncate-tables.ts` (+ wiring no
+- [x] `test/integration/setup/truncate-tables.ts` (+ wiring no
       `setupFiles`).
-- [ ] `test/integration/database/drizzle-orders-repository.integration.spec.ts`.
-- [ ] `test/integration/database/drizzle-outbox-events-repository.integration.spec.ts`
+- [x] `test/integration/database/drizzle-orders-repository.integration.spec.ts`.
+- [x] `test/integration/database/drizzle-outbox-events-repository.integration.spec.ts`
       (inclui o teste de concorrência do `SKIP LOCKED`).
-- [ ] `test/integration/database/drizzle-consumed-messages-repository.integration.spec.ts`.
-- [ ] `test/integration/messaging/order-placed-round-trip.integration.spec.ts`.
-- [ ] `README.md` seção 10 atualizada (nota de "implementado").
+- [x] `test/integration/database/drizzle-consumed-messages-repository.integration.spec.ts`.
+- [x] `test/integration/messaging/order-placed-round-trip.integration.spec.ts`.
+- [x] `README.md` seção 10 atualizada (nota de "implementado").
 
 ## Requisitos funcionais
 
 ### Nível 1 — repositórios
 
-- [ ] `DrizzleOrdersRepository.create`: order + items + outbox event
+- [x] `DrizzleOrdersRepository.create`: order + items + outbox event
       aparecem nas 3 tabelas depois da chamada; nenhuma linha em
       `outbox_events` se a chamada falhar (ex.: forçar uma violação de
       constraint e verificar que nada foi commitado).
-- [ ] `DrizzleOrdersRepository.update`: idem, para o caminho de
+- [x] `DrizzleOrdersRepository.update`: idem, para o caminho de
       cancelamento (outbox recebe o `OrderCancelledEvent`).
-- [ ] `DrizzleOutboxEventsRepository.claimPending`: duas chamadas
-      concorrentes (`Promise.all([repo.claimPending(5), repo.claimPending(5)])`)
-      com 10 linhas pendentes no banco retornam, juntas, 10 linhas
-      distintas (nenhuma duplicada entre as duas chamadas) — prova que
-      o `SKIP LOCKED` real evita que duas "instâncias" peguem a mesma
-      linha.
-- [ ] `DrizzleOutboxEventsRepository.markProcessed`/`recordFailure`:
+- [x] `DrizzleOutboxEventsRepository.claimPending`: com 10 linhas
+      pendentes, uma transação manual (cliente `pg` dedicado) trava 5 via
+      `FOR UPDATE SKIP LOCKED` sem commitar; `claimPending(10)` então
+      devolve só as outras 5, nunca as travadas — prova o `SKIP LOCKED`
+      real de forma determinística. (A versão original, com `Promise.all`
+      de duas chamadas, era não-determinística: a segunda conexão do pool
+      demora a abrir, a primeira transação já commitou e as duas
+      chamadas devolviam as mesmas 5 linhas.)
+- [x] `DrizzleOutboxEventsRepository.markProcessed`/`recordFailure`:
       refletem no banco (`processedAt`/`lastError` lidos de volta numa
       query separada).
-- [ ] `DrizzleConsumedMessagesRepository.recordAttempt`: chamado duas
+- [x] `DrizzleConsumedMessagesRepository.recordAttempt`: chamado duas
       vezes para o mesmo `(queueName, messageId)` incrementa `attempts`
       para 2 (não sobrescreve para 1) — prova o `onConflictDoUpdate`
       com `sql\`attempts + 1\`` real.
 
 ### Nível 2 — round-trip de mensageria
 
-- [ ] Publicar via `OutboxDispatcherService.run()` depois de criar um
+- [x] Publicar via `OutboxDispatcherService.run()` depois de criar um
       pedido: a mensagem chega de fato em `notifications.order-placed`
       e é consumida por `OrderPlacedNotificationConsumer` (idempotência:
-      `consumed_messages` tem `processedAt` preenchido ao final).
-- [ ] Reentrega da mesma mensagem (publicar de novo com o mesmo
+      `consumed_messages` — chaveada pelo id da linha da outbox — tem
+      `processedAt` preenchido ao final) e a linha da outbox também fica
+      com `processedAt` (`markProcessed`).
+- [x] Reentrega da mesma mensagem (publicar de novo com o mesmo
       `messageId`) não duplica o efeito (`notify` chamado só uma vez no
-      total, conferido pelo spy).
-- [ ] Falha simulada (`notify` lança) por `MAX_CONSUME_ATTEMPTS` vezes
+      total, conferido pelo spy; espera fixa de 3s antes de checar,
+      pois não há estado novo para fazer polling).
+- [x] Falha simulada (`notify` lança) por `MAX_CONSUME_ATTEMPTS` vezes
       seguidas: a mensagem some da fila principal e aparece na DLQ
       (`orders.events.dlq`) — lida diretamente de lá para confirmar.
-- [ ] Falha simulada só nas primeiras tentativas (menos que
+- [x] Falha simulada só nas primeiras tentativas (menos que
       `MAX_CONSUME_ATTEMPTS`), sucesso depois: mensagem processada com
       sucesso, nunca cai na DLQ, `consumed_messages.attempts` reflete o
       número real de tentativas.
 
 ## Impacto em testes existentes
 
-- [ ] Nenhum. Specs unitários (`src/**/*.spec.ts`) e seus fakes/mocks
+- [x] Nenhum. Specs unitários (`src/**/*.spec.ts`) e seus fakes/mocks
       continuam exatamente como estão — esta suíte nova é 100% aditiva,
       roda num comando/config separado.
 
@@ -274,9 +312,10 @@ descrita lá; não repetida aqui para não duplicar.)
 
 ## Arquivos envolvidos
 
-### Testes de integração (a criar)
+### Testes de integração (criados)
 
 - `test/integration/setup/global-setup.ts`
+- `test/integration/setup/inject-env.ts`
 - `test/integration/setup/truncate-tables.ts`
 - `test/integration/database/drizzle-orders-repository.integration.spec.ts`
 - `test/integration/database/drizzle-outbox-events-repository.integration.spec.ts`
@@ -301,8 +340,35 @@ descrita lá; não repetida aqui para não duplicar.)
   `MessagingModule`, `DatabaseModule`) — nenhuma mudança de produção
   prevista neste PRD; só a camada de teste é nova.
 
+## Lições aprendidas
+
+- **Vitest `globalSetup` roda no processo principal.** Mutar
+  `process.env` ali não é visto pelos workers; use `provide`/`inject` e
+  aplique no worker via `setupFiles` (ordem importa).
+- **Confira o formato das URLs dos Testcontainers** contra o schema de
+  env do projeto (`postgres://` vs `postgresql://`; AMQP sem credenciais).
+- **Não teste `SKIP LOCKED` com `Promise.all`** — é uma corrida real que
+  quase sempre serializa. Segure o lock numa transação manual.
+- **Chave de idempotência ≠ id do agregado.** Em testes fim a fim,
+  derive o `messageId` da linha da outbox.
+- Se `beforeAll` falha, `afterAll` ainda roda: proteja com
+  `moduleRef?.close()` para não mascarar o erro real.
+- Tipos do amqplib: `channel.get` → `GetMessage | false`.
+
 ## Em aberto (fora deste PRD)
 
+- [ ] Rodar `pnpm test:integration` fora do ambiente do desenvolvedor
+      (não validado em outra máquina/CI ainda).
+- [ ] Pré-existente em produção, notado durante a investigação e fora do
+      escopo deste PRD: o `useFactory` de `DatabaseModule` cria um
+      `DrizzleService` só para checar `isHealthy()` antes de `onModuleInit`
+      (o `pool` ainda é `undefined`, então o check sempre retorna `true`)
+      e descarta essa instância sem fechar — vale revisar.
+- [ ] Ruído de log: com `NODE_ENV=test` o `DrizzleService` loga cada
+      query nos testes de round-trip; avaliar silenciar em `test`.
+- [ ] Testar o dispatcher sob falha real do broker (`publish` falhando →
+      `recordFailure` → nova tentativa no próximo ciclo), hoje coberto
+      só no unitário.
 - [ ] CI (GitHub Actions) rodando `pnpm test:integration` em todo PR —
       precisa de um Docker daemon disponível no runner (`ubuntu-latest`
       do GitHub Actions já traz um; hospedagem própria precisaria
