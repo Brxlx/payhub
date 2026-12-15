@@ -369,7 +369,10 @@ descrita lá; não repetida aqui para não duplicar.)
 - [ ] Testar o dispatcher sob falha real do broker (`publish` falhando →
       `recordFailure` → nova tentativa no próximo ciclo), hoje coberto
       só no unitário.
-- [ ] CI (GitHub Actions) rodando `pnpm test:integration` em todo PR —
+- [x] CI (GitHub Actions): `.github/workflows/ci.yml` criado (jobs `check`
+      — lint/build/unit — e `integration`, em PR e push na `main`); falta
+      só ver a primeira execução real no GitHub. Contexto original:
+      rodar `pnpm test:integration` em todo PR —
       precisa de um Docker daemon disponível no runner (`ubuntu-latest`
       do GitHub Actions já traz um; hospedagem própria precisaria
       confirmar). README seção 13 já tem um esqueleto de pipeline que

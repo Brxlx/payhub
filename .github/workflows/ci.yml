@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancela execuções antigas da mesma branch/PR quando chega um push novo.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Lint + build + testes unitários: rápidos, sem Docker.
+  check:
+    name: Lint, build e testes unitários
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesma abordagem do Dockerfile: a versão do pnpm vem do campo
+      # "packageManager" do package.json, via corepack. Precisa vir ANTES do
+      # setup-node para o `cache: pnpm` encontrar o binário.
+      - run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # `pnpm lint` usa `--fix` (altera arquivos); no CI só checa.
+      - name: Lint
+        run: pnpm exec eslint "{src,apps,libs,test}/**/*.ts"
+
+      - name: Build
+        run: pnpm build
+
+      - name: Testes unitários
+        run: pnpm test
+
+  # Testes de integração (Testcontainers): sobem Postgres e RabbitMQ reais via
+  # Docker. O runner `ubuntu-latest` já traz um Docker daemon — não precisa de
+  # `services:` (os containers são criados pelo próprio `globalSetup`).
+  integration:
+    name: Testes de integração (Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Testes de integração
+        run: pnpm test:integration
