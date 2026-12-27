@@ -111,6 +111,13 @@ describe('DrizzleOutboxEventsRepository (integration)', () => {
     expect(failedRow.processedAt).toBeNull();
   });
 
+  it('claimPending não entrega de novo uma linha com reserva válida', async () => {
+    await seedPendingOutboxRows(1);
+
+    expect(await repository.claimPending(10)).toHaveLength(1);
+    expect(await repository.claimPending(10)).toHaveLength(0);
+  });
+
   it('claimPending nunca retorna uma linha já processada', async () => {
     await seedPendingOutboxRows(2);
 

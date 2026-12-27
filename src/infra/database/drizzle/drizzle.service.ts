@@ -178,6 +178,10 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
       connectionTimeoutMillis: 2000, // 2 segundos para timeout de conexão
     });
 
+    // Sem este listener, uma conexão ociosa derrubada (ex.: restart do Postgres)
+    // emite 'error' no pool e encerra o processo Node.
+    this.pool.on('error', (error) => this.logger.error(`Conexão ociosa com o DB caiu: ${error.message}`));
+
     // Inicializa o Drizzle com logging customizado apenas em ambientes não-produtivos
     const shouldLog = !(this.envService.get('NODE_ENV') === 'production');
 
@@ -330,8 +334,11 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
   async isHealthy(): Promise<boolean> {
     try {
       const client = await this.pool?.connect();
-      await client?.query('SELECT 1');
-      client?.release();
+      try {
+        await client?.query('SELECT 1');
+      } finally {
+        client?.release();
+      }
       return true;
     } catch {
       return false;

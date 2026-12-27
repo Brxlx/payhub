@@ -1,3 +1,4 @@
+import { OUTBOX_CLAIM_LEASE_MS } from '@/core/consts/messaging.consts';
 import { OutboxEventInsert, OutboxEventRow } from '@/infra/database/drizzle/schemas/outbox-event.schema';
 import { OutboxEventsRepository } from '@/infra/messaging/outbox/outbox-events.repository';
 
@@ -30,7 +31,11 @@ export class FakeOutboxEventsRepository implements OutboxEventsRepository {
 
   async claimPending(batchSize: number): Promise<OutboxEventRow[]> {
     const pending = this.items
-      .filter((row) => !row.processedAt)
+      .filter(
+        (row) =>
+          !row.processedAt &&
+          (!row.lastAttemptAt || row.lastAttemptAt.getTime() < Date.now() - OUTBOX_CLAIM_LEASE_MS),
+      )
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, batchSize);
 
@@ -51,7 +56,10 @@ export class FakeOutboxEventsRepository implements OutboxEventsRepository {
 
   async recordFailure(id: string, error: string): Promise<void> {
     const row = this.items.find((item) => item.id === id);
-    if (row) row.lastError = error;
+    if (row) {
+      row.lastError = error;
+      row.lastAttemptAt = null;
+    }
   }
 
   reset(): void {

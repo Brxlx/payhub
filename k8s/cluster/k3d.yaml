@@ -1,0 +1,23 @@
+# k3d cluster create --config k8s/cluster/k3d.yaml
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: local
+servers: 1
+agents: 2
+image: rancher/k3s:v1.37.2-k3s1
+# Só em 127.0.0.1: nada fica exposto na sua rede.
+ports:
+  - port: 127.0.0.1:80:80
+    nodeFilters: [loadbalancer]
+  - port: 127.0.0.1:443:443
+    nodeFilters: [loadbalancer]
+  - port: 127.0.0.1:15432:30432 # Postgres
+    nodeFilters: [loadbalancer]
+  - port: 127.0.0.1:5673:30672 # RabbitMQ AMQP
+    nodeFilters: [loadbalancer]
+registries:
+  create:
+    name: payhub-registry
+    host: 127.0.0.1
+    hostPort: '5111'

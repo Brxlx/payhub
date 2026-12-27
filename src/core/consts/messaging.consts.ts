@@ -35,3 +35,6 @@ export const NOTIFICATION_QUEUES = {
  */
 export const OUTBOX_POLL_INTERVAL_MS = 1000;
 export const OUTBOX_BATCH_SIZE = 50;
+
+/** Por quanto tempo uma linha reivindicada fica reservada para a réplica que a pegou (ms). */
+export const OUTBOX_CLAIM_LEASE_MS = 30_000;

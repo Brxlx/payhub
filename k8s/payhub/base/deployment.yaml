@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payhub
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payhub
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payhub
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # usuário "node" da imagem
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: payhub
+      containers:
+        - name: api
+          image: payhub:local # o Makefile troca pela imagem do registry
+          ports:
+            - name: http
+              containerPort: 3333
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: APP_PORT
+              value: '3333'
+            - name: BASE_URL
+              value: http://payhub.localhost
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: payhub-db-app # criado pelo CloudNativePG
+                  key: uri
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: payhub-rabbitmq-default-user # criado pelo RabbitMQ Operator
+                  key: connection_string
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5 # dá tempo do Traefik tirar o pod antes do SIGTERM
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

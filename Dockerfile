@@ -44,6 +44,8 @@ WORKDIR /app
 
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
+# SQL das migrations: o tsc não copia, e o Job de migration precisa deles
+COPY --from=build --chown=node:node /app/src/infra/database/drizzle/migrations ./dist/src/infra/database/drizzle/migrations
 COPY --chown=node:node package.json ./
 
 USER node

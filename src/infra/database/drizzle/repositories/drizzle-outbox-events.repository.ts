@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
+import { OUTBOX_CLAIM_LEASE_MS } from '@/core/consts/messaging.consts';
 import { OutboxEventsRepository } from '@/infra/messaging/outbox/outbox-events.repository';
 
 import { DrizzleService } from '../drizzle.service';
@@ -27,10 +28,19 @@ export class DrizzleOutboxEventsRepository implements OutboxEventsRepository {
    */
   async claimPending(batchSize: number): Promise<OutboxEventRow[]> {
     return this.drizzle.transactionQuiet(async (tx) => {
+      // O lock do SKIP LOCKED acaba no commit; o prazo em `lastAttemptAt` é o
+      // que impede outra réplica de pegar a linha durante a publicação.
+      const leaseExpiredBefore = new Date(Date.now() - OUTBOX_CLAIM_LEASE_MS);
+
       const rows = await tx
         .select()
         .from(outboxEvents)
-        .where(isNull(outboxEvents.processedAt))
+        .where(
+          and(
+            isNull(outboxEvents.processedAt),
+            or(isNull(outboxEvents.lastAttemptAt), lt(outboxEvents.lastAttemptAt, leaseExpiredBefore)),
+          ),
+        )
         .orderBy(asc(outboxEvents.createdAt))
         .limit(batchSize)
         .for('update', { skipLocked: true });
@@ -66,6 +76,10 @@ export class DrizzleOutboxEventsRepository implements OutboxEventsRepository {
   }
 
   async recordFailure(id: string, error: string): Promise<void> {
-    await this.drizzle.db.update(outboxEvents).set({ lastError: error }).where(eq(outboxEvents.id, id));
+    // Libera a reserva para a nova tentativa acontecer já no próximo ciclo.
+    await this.drizzle.db
+      .update(outboxEvents)
+      .set({ lastError: error, lastAttemptAt: null })
+      .where(eq(outboxEvents.id, id));
   }
 }
