@@ -29,7 +29,7 @@ export class FakeOutboxEventsRepository implements OutboxEventsRepository {
     }
   }
 
-  async claimPending(batchSize: number): Promise<OutboxEventRow[]> {
+  claimPending(batchSize: number): Promise<OutboxEventRow[]> {
     const pending = this.items
       .filter(
         (row) =>
@@ -46,20 +46,33 @@ export class FakeOutboxEventsRepository implements OutboxEventsRepository {
       row.lastAttemptAt = now;
     }
 
-    return pending;
+    return Promise.resolve(pending);
   }
 
-  async markProcessed(id: string): Promise<void> {
+  markProcessed(id: string): Promise<void> {
     const row = this.items.find((item) => item.id === id);
     if (row) row.processedAt = new Date();
+
+    return Promise.resolve();
   }
 
-  async recordFailure(id: string, error: string): Promise<void> {
+  recordFailure(id: string, error: string): Promise<void> {
     const row = this.items.find((item) => item.id === id);
     if (row) {
       row.lastError = error;
       row.lastAttemptAt = null;
     }
+
+    return Promise.resolve();
+  }
+
+  release(ids: string[]): Promise<void> {
+    for (const row of this.items.filter((item) => ids.includes(item.id))) {
+      row.attempts -= 1;
+      row.lastAttemptAt = null;
+    }
+
+    return Promise.resolve();
   }
 
   reset(): void {

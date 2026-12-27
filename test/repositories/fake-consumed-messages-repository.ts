@@ -14,11 +14,11 @@ export class FakeConsumedMessagesRepository implements ConsumedMessagesRepositor
     return `${queueName}:${messageId}`;
   }
 
-  async findOne(queueName: string, messageId: string): Promise<ConsumedMessageRow | null> {
-    return this.items.get(this.key(queueName, messageId)) ?? null;
+  findOne(queueName: string, messageId: string): Promise<ConsumedMessageRow | null> {
+    return Promise.resolve(this.items.get(this.key(queueName, messageId)) ?? null);
   }
 
-  async recordAttempt(queueName: string, messageId: string, error?: string): Promise<ConsumedMessageRow> {
+  recordAttempt(queueName: string, messageId: string, error?: string): Promise<ConsumedMessageRow> {
     const key = this.key(queueName, messageId);
     const existing = this.items.get(key);
 
@@ -33,16 +33,16 @@ export class FakeConsumedMessagesRepository implements ConsumedMessagesRepositor
 
     this.items.set(key, row);
 
-    return row;
+    return Promise.resolve(row);
   }
 
-  async markProcessed(queueName: string, messageId: string): Promise<void> {
+  markProcessed(queueName: string, messageId: string): Promise<void> {
     const key = this.key(queueName, messageId);
     const existing = this.items.get(key);
 
-    if (!existing) return;
+    if (existing) this.items.set(key, { ...existing, processedAt: new Date() });
 
-    this.items.set(key, { ...existing, processedAt: new Date() });
+    return Promise.resolve();
   }
 
   reset(): void {

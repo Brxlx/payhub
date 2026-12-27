@@ -1,5 +1,5 @@
 import { AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
-import { Injectable } from '@nestjs/common';
+import { BeforeApplicationShutdown, Injectable } from '@nestjs/common';
 
 import { QueueErrorMessagesConsts } from '@/core/consts/queue.consts';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
@@ -17,8 +17,21 @@ import { Queue, QueueMessage, QueueMessageHandler } from '@/domain/application/s
  * classe — ela só publica/consome através da conexão já gerenciada.
  */
 @Injectable()
-export class RabbitMqQueueGateway implements Queue {
+export class RabbitMqQueueGateway implements Queue, BeforeApplicationShutdown {
+  private readonly inFlight = new Set<Promise<void>>();
+
   constructor(private readonly amqpConnection: AmqpConnection) {}
+
+  /**
+   * Roda antes de o pool do banco fechar (`onApplicationShutdown`): para de
+   * receber mensagens e espera os handlers que já começaram.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    await Promise.allSettled(
+      this.amqpConnection.consumerTags.map((tag) => this.amqpConnection.cancelConsumer(tag)),
+    );
+    await Promise.allSettled(this.inFlight);
+  }
 
   /**
    * Publica `message` em `exchange`. `messageId` vai na propriedade AMQP
@@ -73,12 +86,15 @@ export class RabbitMqQueueGateway implements Queue {
     try {
       await this.amqpConnection.createSubscriber<Record<string, unknown>>(
         async (payload, rawMessage) => {
+          const work = handler({
+            messageId: (rawMessage?.properties.messageId as string) ?? '',
+            routingKey: rawMessage?.fields.routingKey ?? '',
+            payload: payload ?? {},
+          });
+          this.inFlight.add(work);
+
           try {
-            await handler({
-              messageId: (rawMessage?.properties.messageId as string) ?? '',
-              routingKey: rawMessage?.fields.routingKey ?? '',
-              payload: payload ?? {},
-            });
+            await work;
 
             return undefined;
           } catch (error) {
@@ -87,6 +103,8 @@ export class RabbitMqQueueGateway implements Queue {
             }
 
             return new Nack(true);
+          } finally {
+            this.inFlight.delete(work);
           }
         },
         { queue: queueName, createQueueIfNotExists: false },

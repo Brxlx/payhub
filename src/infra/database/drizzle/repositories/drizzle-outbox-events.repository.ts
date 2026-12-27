@@ -82,4 +82,11 @@ export class DrizzleOutboxEventsRepository implements OutboxEventsRepository {
       .set({ lastError: error, lastAttemptAt: null })
       .where(eq(outboxEvents.id, id));
   }
+
+  async release(ids: string[]): Promise<void> {
+    await this.drizzle.db
+      .update(outboxEvents)
+      .set({ attempts: sql`${outboxEvents.attempts} - 1`, lastAttemptAt: null })
+      .where(inArray(outboxEvents.id, ids));
+  }
 }

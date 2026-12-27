@@ -4,6 +4,7 @@ import { prefixedLogger } from '@/infra/helpers/prefixed-logger';
 import { Env } from '@/infra/shared/env/env.schema';
 import { EnvService } from '@/infra/shared/env/env.service';
 
+import { enableGracefulShutdown } from './enable-graceful-shutdown';
 import { OpenApi } from './OpenApi';
 
 export class App {
@@ -29,10 +30,12 @@ export class App {
   }
 
   private async runApp() {
+    // Antes do `listen`, para um SIGTERM durante a subida também ser tratado.
+    enableGracefulShutdown(this.app, this.logger);
+
     await this.app.listen(this.port!, '0.0.0.0', () => {
       this.logger.log(`✅ Server started on port ${this.port}`);
     });
-    this.app.enableShutdownHooks();
   }
 
   public async run() {

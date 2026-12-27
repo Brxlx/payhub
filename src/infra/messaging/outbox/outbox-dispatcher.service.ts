@@ -1,6 +1,10 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 
-import { OUTBOX_BATCH_SIZE, OUTBOX_POLL_INTERVAL_MS } from '@/core/consts/messaging.consts';
+import {
+  OUTBOX_BATCH_SIZE,
+  OUTBOX_POLL_INTERVAL_MS,
+  OUTBOX_SHUTDOWN_TIMEOUT_MS,
+} from '@/core/consts/messaging.consts';
 import { Queue } from '@/domain/application/shared/gateways/queue';
 import { prefixedLogger } from '@/infra/helpers/prefixed-logger';
 import { EnvService } from '@/infra/shared/env/env.service';
@@ -23,7 +27,8 @@ import { OutboxEventsRepository } from './outbox-events.repository';
 export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger: ReturnType<typeof prefixedLogger>;
   private intervalHandle: ReturnType<typeof setInterval> | undefined;
-  private isRunning = false;
+  private currentRun: Promise<void> | undefined;
+  private isStopping = false;
 
   constructor(
     private readonly outboxEventsRepository: OutboxEventsRepository,
@@ -37,10 +42,19 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
     this.intervalHandle = setInterval(() => void this.run(), OUTBOX_POLL_INTERVAL_MS);
   }
 
-  onModuleDestroy(): void {
-    if (this.intervalHandle) {
-      clearInterval(this.intervalHandle);
-    }
+  async onModuleDestroy(): Promise<void> {
+    this.isStopping = true;
+    clearInterval(this.intervalHandle);
+
+    // Limite: com o broker fora, a publicação em andamento pode nunca voltar.
+    // Se estourar, o prazo da reserva expira e outra réplica tenta de novo.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OUTBOX_SHUTDOWN_TIMEOUT_MS);
+    });
+
+    await Promise.race([this.currentRun, timeout]);
+    clearTimeout(timer);
   }
 
   /**
@@ -52,18 +66,30 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
    * pendente (via `recordFailure`) para ser tentada de novo no próximo
    * ciclo, as demais seguem normalmente.
    *
-   * `isRunning` evita que um ciclo lento (ex.: broker lento) se sobreponha
-   * ao próximo tick do `setInterval`.
+   * `currentRun` evita que um ciclo lento (ex.: broker lento) se sobreponha
+   * ao próximo tick do `setInterval`, e é o que o encerramento aguarda.
    */
-  async run(): Promise<void> {
-    if (this.isRunning) return;
+  run(): Promise<void> {
+    if (this.isStopping || this.currentRun) return Promise.resolve();
 
-    this.isRunning = true;
+    this.currentRun = this.dispatch().finally(() => {
+      this.currentRun = undefined;
+    });
 
+    return this.currentRun;
+  }
+
+  private async dispatch(): Promise<void> {
     try {
       const pending = await this.outboxEventsRepository.claimPending(OUTBOX_BATCH_SIZE);
 
-      for (const row of pending) {
+      for (const [index, row] of pending.entries()) {
+        if (this.isStopping) {
+          // Devolve o que não começou a ser publicado para outra réplica.
+          await this.outboxEventsRepository.release(pending.slice(index).map(({ id }) => id));
+          break;
+        }
+
         try {
           await this.queue.publish(row.exchange, {
             messageId: row.id,
@@ -84,8 +110,6 @@ export class OutboxDispatcherService implements OnModuleInit, OnModuleDestroy {
       const message = error instanceof Error ? error.message : String(error);
 
       this.logger.error(`Outbox dispatch cycle failed: ${message}`);
-    } finally {
-      this.isRunning = false;
     }
   }
 }

@@ -1,10 +1,10 @@
-import { Nack } from '@golevelup/nestjs-rabbitmq';
 import type { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
+import { Nack } from '@golevelup/nestjs-rabbitmq';
 import type { ConsumeMessage } from 'amqplib';
 
 import { QueueErrorMessagesConsts } from '@/core/consts/queue.consts';
-import { QueueMessageRejectedError } from '@/domain/application/shared/errors/queue-message-rejected.error';
 import { QueueError } from '@/domain/application/shared/errors/queue.error';
+import { QueueMessageRejectedError } from '@/domain/application/shared/errors/queue-message-rejected.error';
 
 import { makeQueueMessageFactory } from '../../../test/factories/make-queue-message';
 import { RabbitMqQueueGateway } from './rabbitmq-queue.gateway';

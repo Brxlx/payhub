@@ -18,4 +18,6 @@ export abstract class OutboxEventsRepository {
   abstract claimPending(batchSize: number): Promise<OutboxEventRow[]>;
   abstract markProcessed(id: string): Promise<void>;
   abstract recordFailure(id: string, error: string): Promise<void>;
+  /** Devolve linhas reivindicadas e não publicadas (encerramento). */
+  abstract release(ids: string[]): Promise<void>;
 }

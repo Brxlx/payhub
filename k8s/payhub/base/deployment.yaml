@@ -17,6 +17,7 @@ spec:
         app.kubernetes.io/name: payhub
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30 # inclui o preStop; a app se limita a 20s
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000 # usuário "node" da imagem

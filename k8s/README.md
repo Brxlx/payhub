@@ -75,6 +75,23 @@ kubectl -n payhub annotate cluster.postgresql.cnpg.io payhub-db cnpg.io/hibernat
 kubectl -n payhub annotate cluster.postgresql.cnpg.io payhub-db cnpg.io/hibernation=off --overwrite
 ```
 
+### Rollout sob carga (graceful shutdown)
+
+```bash
+# Terminal 1: 20 requests em paralelo, mostrando só o que não for 200
+while true; do
+  seq 20 | xargs -P 20 -I{} curl -s -o /dev/null -w '%{http_code}\n' http://payhub.localhost/health/ready
+done | grep --line-buffered -v '^200$'
+
+# Terminal 2: acompanhe o encerramento dos pods antigos
+make logs
+
+# Terminal 3
+make deploy
+```
+
+Esperado: nada no terminal 1, `SIGTERM recebido` nos logs e nenhum `forçando a saída`.
+
 ## 6. Limites deste ambiente
 
 - Um pod novo não sobe com o RabbitMQ fora: a conexão é exigida no boot, e o

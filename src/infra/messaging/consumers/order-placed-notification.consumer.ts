@@ -50,7 +50,7 @@ export class OrderPlacedNotificationConsumer implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.queue.consume(NOTIFICATION_QUEUES.ORDER_PLACED, this.handle.bind(this));
+    await this.queue.consume(NOTIFICATION_QUEUES.ORDER_PLACED, (message) => this.handle(message));
   }
 
   async handle(message: QueueMessage): Promise<void> {
@@ -69,19 +69,15 @@ export class OrderPlacedNotificationConsumer implements OnModuleInit {
     // registro em `consumed_messages` sempre existe ao final — inclusive
     // quando a primeira tentativa já teve sucesso — sem contar a mesma
     // tentativa duas vezes.
-    let caughtError: unknown;
+    let caughtError: Error | undefined;
 
     try {
       this.notify(message);
     } catch (error) {
-      caughtError = error;
+      caughtError = this.toError(error);
     }
 
-    const errorMessage = caughtError
-      ? caughtError instanceof Error
-        ? caughtError.message
-        : String(caughtError)
-      : undefined;
+    const errorMessage = caughtError?.message;
 
     const record = await this.consumedMessagesRepository.recordAttempt(queueName, messageId, errorMessage);
 
@@ -98,6 +94,13 @@ export class OrderPlacedNotificationConsumer implements OnModuleInit {
     throw new QueueMessageRejectedError(
       `Giving up on message "${messageId}" after ${record.attempts} attempts: ${errorMessage}`,
     );
+  }
+
+  /** Normaliza o que foi lançado, preservando a instância quando já é um `Error`. */
+  private toError(error: unknown): Error {
+    if (error instanceof Error) return error;
+
+    return new Error(typeof error === 'string' ? error : JSON.stringify(error), { cause: error });
   }
 
   /**

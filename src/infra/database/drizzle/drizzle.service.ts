@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -44,7 +44,7 @@ export type SafeTableAccess = {
 };
 
 @Injectable()
-export class DrizzleService implements OnModuleInit, OnModuleDestroy {
+export class DrizzleService implements OnModuleInit, OnApplicationShutdown {
   private logger = new Logger(DrizzleService.name);
 
   // Instância do pool de conexões PostgreSQL
@@ -356,7 +356,8 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async onModuleDestroy() {
+  // Não usar `onModuleDestroy`: ele roda antes de o HTTP e os consumers terminarem.
+  async onApplicationShutdown() {
     if (this.pool) {
       await this.pool.end();
       this.logger.log(`${this.colors.yellow}DrizzleService desconectado com sucesso${this.colors.reset}`);

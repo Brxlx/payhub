@@ -38,3 +38,6 @@ export const OUTBOX_BATCH_SIZE = 50;
 
 /** Por quanto tempo uma linha reivindicada fica reservada para a réplica que a pegou (ms). */
 export const OUTBOX_CLAIM_LEASE_MS = 30_000;
+
+/** Quanto o encerramento espera a publicação em andamento (ms). */
+export const OUTBOX_SHUTDOWN_TIMEOUT_MS = 5_000;

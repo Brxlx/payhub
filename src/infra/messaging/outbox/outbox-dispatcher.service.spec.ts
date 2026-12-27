@@ -97,15 +97,8 @@ describe('[OutboxDispatcherService]', () => {
       },
     ]);
 
-    let callCount = 0;
-    const originalPublish = fakeQueue.publish.bind(fakeQueue);
-    fakeQueue.publish = async (exchange, message) => {
-      callCount += 1;
-      if (callCount === 1) {
-        throw new Error('broker unavailable');
-      }
-      return originalPublish(exchange, message);
-    };
+    // Falha só na primeira chamada; as seguintes usam a implementação real do fake.
+    vi.spyOn(fakeQueue, 'publish').mockRejectedValueOnce(new Error('broker unavailable'));
 
     await sut.run();
 
@@ -137,6 +130,34 @@ describe('[OutboxDispatcherService]', () => {
     await Promise.all([firstRun, secondRun]);
 
     expect(claimSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should finish the current publish and release the other rows on shutdown', async () => {
+    fakeOutboxEventsRepository.seed(
+      ['evt-1', 'evt-2', 'evt-3'].map((id) => ({
+        id,
+        aggregateType: 'Order',
+        aggregateId: id,
+        eventType: 'order.placed',
+        exchange: 'orders.events',
+        payload: {},
+      })),
+    );
+    let finishPublish!: () => void;
+    const publish = vi.fn(() => new Promise<void>((resolve) => (finishPublish = resolve)));
+    fakeQueue.publish = publish;
+
+    const run = sut.run();
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
+    const destroy = sut.onModuleDestroy();
+    finishPublish();
+    await Promise.all([run, destroy]);
+
+    const [first, ...others] = fakeOutboxEventsRepository.items;
+
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(first.processedAt).not.toBeNull();
+    expect(others.every((row) => !row.processedAt && !row.lastAttemptAt && row.attempts === 0)).toBeTruthy();
   });
 
   it('should do nothing when there are no pending rows', async () => {
